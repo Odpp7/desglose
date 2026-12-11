@@ -26,9 +26,10 @@ export type Paquete = {
   semitonos: number;
   duracion: number;
   pistas: { nombre: string; archivo: string; desfase: number; volumen: number }[];
-  click: { bpm: number; tiempos: number; inicio: number; conteo: number; volumen: number } | null;
+  click: { bpm: number; tiempos: number; inicio: number; conteo: number; sonido: number; volumen: number } | null;
   guia: [number, string][] | null;
   volumenGuia: number;
+  salidas: number[] | null;
   secciones: { nombre: string; inicio: number; fin: number }[];
   /** Pistas con R apagada (para mostrar qué no va). */
   fuera: string[];
@@ -116,6 +117,7 @@ export function Exportar({ cancionId, paquete, alCerrar }: Props) {
           click: paquete.click,
           guia: paquete.guia,
           volumenGuia: paquete.volumenGuia,
+          salidas: paquete.salidas,
           bpm: paquete.bpm ?? 120,
           tiempos: paquete.tiempos,
           secciones: paquete.secciones,
@@ -152,6 +154,7 @@ export function Exportar({ cancionId, paquete, alCerrar }: Props) {
         <Fila titulo="Archivos">
           <span className="text-[12.5px] leading-relaxed">
             {archivos.map((a, i) => `${String(i + 1).padStart(2, "0")} ${a}`).join(" · ")}
+            {paquete.salidas && <span> · Split.wav</span>}
             <span className="text-fg-3"> · {paquete.titulo}.RPP con las secciones como regiones</span>
           </span>
         </Fila>

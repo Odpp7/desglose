@@ -41,8 +41,8 @@ export const motor = {
    * mute van por `volumen` y `mute`). `inicio`: segundo del primer tiempo;
    * `conteo`: compases que suenan antes.
    */
-  click: (bpm: number, tiempos: number, inicio: number, conteo: number) =>
-    invoke<void>("click", { bpm, tiempos, inicio, conteo }),
+  click: (bpm: number, tiempos: number, inicio: number, conteo: number, sonido: number) =>
+    invoke<void>("click", { bpm, tiempos, inicio, conteo, sonido }),
   /** La voz guía: `[segundo, frase]`. Es la pista que va después del click. */
   guia: (avisos: [number, string][]) => invoke<void>("guia", { avisos }),
   /** Las frases que tiene la voz guía, con los segundos que dura cada una. */

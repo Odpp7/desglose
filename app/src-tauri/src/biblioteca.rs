@@ -104,6 +104,7 @@ pub fn borrar_pista_propia(app: AppHandle, id: i64, archivo: String) -> Result<(
     }
     let ruta = ruta_en_cancion(&app, id, &archivo)?;
     let _ = fs::remove_file(ruta.with_extension("ondas"));
+    let _ = fs::remove_file(ruta.with_extension("ondas100"));
     if ruta.exists() {
         fs::remove_file(&ruta).map_err(|e| format!("No se pudo quitar la pista: {e}"))?;
     }

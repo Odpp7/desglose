@@ -149,5 +149,23 @@ pub fn migraciones() -> Vec<Migration> {
             sql: "ALTER TABLE canciones ADD COLUMN entrada_compases INTEGER NOT NULL DEFAULT 0 CHECK (entrada_compases BETWEEN 0 AND 4);",
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 8,
+            description: "conteo hablado antes del primer tiempo",
+            sql: "ALTER TABLE canciones ADD COLUMN guia_entrada INTEGER NOT NULL DEFAULT 0;",
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 9,
+            description: "salida por pista",
+            sql: "ALTER TABLE canciones ADD COLUMN salidas TEXT NOT NULL DEFAULT '{}';",
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 10,
+            description: "sonido del click",
+            sql: "ALTER TABLE canciones ADD COLUMN click_sonido INTEGER NOT NULL DEFAULT 0;",
+            kind: MigrationKind::Up,
+        },
     ]
 }

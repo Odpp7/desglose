@@ -8,6 +8,10 @@ Este documento es el punto de partida de la app real. Reúne lo decidido y lo ap
 
 Qué hay hoy en la app (detalle de carpetas en `app/README.md`):
 
+- **Salida por lado:** en el transporte, «Salida» permite elegir izquierda, derecha o estéreo para toda la secuencia, el click y la guía, con excepciones por pista. Se guarda por canción (migración 9). Al exportar una distribución por lados, el paquete incluye `Split.wav` además del proyecto y los WAV individuales.
+
+- **Click y entrada hablada (11 de diciembre, en desarrollo):** «Probar click y guía» busca el ritmo y reproduce la entrada. El encargado elige «Suena bien, guardar» o «Corregir». Si hace falta, puede marcar el pulso escuchando la canción. Al aplicar, la guía cuenta y anuncia la primera sección en el último pulso; se añade el silencio que falte delante de la música. Se guarda por canción (migración 8). La prueba del conteo y del ajuste de tempo se ejecuta desde `app` con `node --test scripts/probar-click.mjs`.
+
 - **Versión 0.1.2 (18 de noviembre):** estabiliza el tamaño del panel de ondas al mostrar secciones y avisos de voz guía. El canvas se adapta al ancho disponible y los avisos se recortan dentro de su franja. Probado en Edge con ocho pistas y veinte secciones en tres tamaños de panel.
 
 - **Una sola pantalla**, como la captura de referencia de Oscar (estilo StemDeck): biblioteca siempre a la izquierda (carpetas y canciones), la canción abierta a la derecha. Ver la memoria/decisión del diseño antes de tocar la interfaz.

@@ -57,6 +57,8 @@ pub struct ClickExport {
     /// Segundo del primer tiempo, ya contando los compases antes de la música.
     pub inicio: f32,
     pub conteo: u32,
+    #[serde(default)]
+    pub sonido: u32,
     pub volumen: f32,
 }
 
@@ -85,6 +87,8 @@ pub struct Pedido {
     /// `(segundo, frase)` en la línea de la app; `None` si la guía está apagada.
     pub guia: Option<Vec<(f64, String)>>,
     pub volumen_guia: f32,
+    #[serde(default)]
+    pub salidas: Option<Vec<u32>>,
     /// BPM y compás para el .RPP (aunque el click no vaya).
     pub bpm: f64,
     pub tiempos: u32,
@@ -164,7 +168,7 @@ fn escribir_paquete(
         Ok(Salida { archivo, nombre: nombre.to_string(), escritor })
     };
 
-    let click = pedido.click.as_ref().map(|c| Click::new(c.bpm, c.tiempos, rate, c.inicio, c.conteo));
+    let click = pedido.click.as_ref().map(|c| Click::new(c.bpm, c.tiempos, rate, c.inicio, c.conteo).con_sonido(c.sonido));
     let mut salida_click = match &pedido.click {
         Some(_) => Some(crear("CLICK", 1)?),
         None => None,
@@ -179,6 +183,13 @@ fn escribir_paquete(
         .iter()
         .map(|p| crear(&p.nombre, 2))
         .collect::<Result<Vec<_>, _>>()?;
+
+    let mut split = pedido.salidas.as_ref().map(|_| {
+        WavWriter::create(carpeta.join("Split.wav"), WavSpec {
+            channels: 2, sample_rate: rate, bits_per_sample: 24, sample_format: SampleFormat::Int,
+        }).map_err(|e| format!("No se pudo crear Split.wav: {e}"))
+    }).transpose()?;
+    let lado = |indice| pedido.salidas.as_ref().and_then(|v| v.get(indice)).copied().unwrap_or(0);
 
     // Un lector por pista, cada uno en su hilo, igual que al reproducir.
     let parar = Arc::new(AtomicBool::new(false));
@@ -214,6 +225,7 @@ fn escribir_paquete(
         let mut resto = 0.0; // fracción de cuadro de la canción que quedó de la vuelta anterior
         let mut proximo_aviso = 0;
         let mut bloque_pista = vec![0.0f32; BLOQUE * 2];
+        let mut mezcla = vec![(0.0f32, 0.0f32); BLOQUE];
 
         while escritos < total {
             if cancelar.load(Ordering::Relaxed) {
@@ -226,6 +238,7 @@ fn escribir_paquete(
                 ((total - escritos) as usize).min(BLOQUE)
             };
 
+            mezcla[..cuadros].fill((0.0, 0.0));
             // Pistas.
             let exacto = cuadros as f64 * velocidad + resto;
             let pedir = exacto.floor() as usize;
@@ -250,6 +263,13 @@ fn escribir_paquete(
                     }
                 }
                 if descartar == 0 {
+                    if split.is_some() {
+                        for (total, par) in mezcla.iter_mut().zip(bloque_pista[..cuadros * 2].chunks_exact(2)) {
+                            let (i, d) = crate::audio::engine::enviar(par[0] * volumen, par[1] * volumen, lado(indice));
+                            total.0 += i;
+                            total.1 += d;
+                        }
+                    }
                     for muestra in &bloque_pista[..cuadros * 2] {
                         escribir(&mut salidas_pistas[indice].escritor, muestra * volumen)?;
                     }
@@ -263,11 +283,24 @@ fn escribir_paquete(
             // Click y guía: se calculan desde la posición en la canción, sin estirarse.
             for cuadro in 0..cuadros {
                 let posicion = (escritos + cuadro as u64) as f64 * velocidad;
+                let total = &mut mezcla[cuadro];
                 if let (Some(click), Some(salida), Some(c)) = (&click, &mut salida_click, &pedido.click) {
-                    escribir(&mut salida.escritor, click.muestra_en(posicion, velocidad) * c.volumen)?;
+                    let sonido = click.muestra_en(posicion, velocidad) * c.volumen;
+                    escribir(&mut salida.escritor, sonido)?;
+                    let (i, d) = crate::audio::engine::enviar(sonido, sonido, lado(pedido.pistas.len()));
+                    total.0 += i;
+                    total.1 += d;
                 }
                 if let (Some(guia), Some(salida)) = (&guia, &mut salida_guia) {
-                    escribir(&mut salida.escritor, guia.muestra_en(posicion, rate, velocidad) * pedido.volumen_guia)?;
+                    let sonido = guia.muestra_en(posicion, rate, velocidad) * pedido.volumen_guia;
+                    escribir(&mut salida.escritor, sonido)?;
+                    let (i, d) = crate::audio::engine::enviar(sonido, sonido, lado(pedido.pistas.len() + 1));
+                    total.0 += i;
+                    total.1 += d;
+                }
+                if let Some(salida) = &mut split {
+                    escribir(salida, total.0)?;
+                    escribir(salida, total.1)?;
                 }
             }
 
@@ -286,6 +319,10 @@ fn escribir_paquete(
         let _ = hilo.join();
     }
     resultado?;
+
+    if let Some(salida) = split {
+        salida.finalize().map_err(|e| format!("No se pudo terminar Split.wav: {e}"))?;
+    }
 
     // Cerrar los WAV y escribir el proyecto.
     let duracion = total as f64 / rate as f64;
@@ -394,9 +431,10 @@ mod pruebas {
                 PistaExport { nombre: "Bateria".into(), archivo: "pista1.flac".into(), desfase: 2.0, volumen: 1.0 },
                 PistaExport { nombre: "Bajo".into(), archivo: "pista2.flac".into(), desfase: 2.0, volumen: 0.5 },
             ],
-            click: Some(ClickExport { bpm: 120.0, tiempos: 4, inicio: 2.0, conteo: 1, volumen: 0.8 }),
+            click: Some(ClickExport { bpm: 120.0, tiempos: 4, inicio: 2.0, conteo: 1, sonido: 0, volumen: 0.8 }),
             guia: None,
             volumen_guia: 0.9,
+            salidas: None,
             bpm: 120.0,
             tiempos: 4,
             secciones: vec![SeccionExport { nombre: "Intro".into(), inicio: 0.0, fin: 10.0 }],
@@ -465,6 +503,70 @@ mod pruebas {
         assert!(primero < 50, "el conteo empieza en el cuadro 0, no en {primero}");
         let en_el_uno = muestras[88_200..88_300].iter().any(|m| m.abs() > 1000);
         assert!(en_el_uno, "suena en el primer tiempo (2 s)");
+        fs::remove_dir_all(destino).unwrap();
+    }
+
+    #[test]
+    fn split_envia_musica_y_click_a_lados_intercambiables() {
+        let sello = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let destino = std::env::temp_dir().join(format!("desglose-split-{sello}"));
+        fs::create_dir_all(&destino).unwrap();
+        for (musica, click) in [(1, 2), (2, 1)] {
+            let mut datos = pedido(&destino, 1.0, 0.0);
+            datos.pistas.truncate(1);
+            datos.duracion = 3.0;
+            datos.salidas = Some(vec![musica, click, 0]);
+            let carpeta = exportar(&datos, |p| Ok(sinteticas().join(p)),
+                |eventos| Guia::new(&Banco::default(), eventos), &AtomicBool::new(false), |_| {}).unwrap();
+            let leer = |archivo: &str| -> Vec<i32> {
+                hound::WavReader::open(carpeta.join(archivo)).unwrap()
+                    .samples::<i32>().map(Result::unwrap).collect()
+            };
+            let split = leer("Split.wav");
+            let click_original = leer("01 CLICK.wav");
+            let musica_original = leer("02 Bateria.wav");
+            for (n, par) in split.chunks_exact(2).enumerate() {
+                assert_eq!(par[click as usize - 1], click_original[n]);
+                let i = musica_original[n * 2] as i64;
+                let d = musica_original[n * 2 + 1] as i64;
+                let esperado = (i + d) / 2;
+                assert!((par[musica as usize - 1] as i64 - esperado).abs() <= 2);
+            }
+        }
+        fs::remove_dir_all(destino).unwrap();
+    }
+
+    #[test]
+    fn la_entrada_hablada_se_exporta_sobre_los_cuatro_pulsos() {
+        let banco = Banco::cargar(&Path::new(env!("CARGO_MANIFEST_DIR")).join("recursos/voz")).unwrap();
+        let avisos: Vec<_> = ["1", "2", "3", "Intro"].iter().enumerate()
+            .map(|(i, frase)| (i as f64 * 0.5, frase.to_string())).collect();
+        let sello = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let destino = std::env::temp_dir().join(format!("desglose-entrada-{sello}"));
+        fs::create_dir_all(&destino).unwrap();
+        for velocidad in [1.0, 0.8] {
+            let mut datos = pedido(&destino, velocidad, 0.0);
+            datos.guia = Some(avisos.clone());
+            let carpeta = exportar(&datos, |p| Ok(sinteticas().join(p)),
+                |eventos| Guia::new(&banco, eventos), &AtomicBool::new(false), |_| {}).unwrap();
+            let leer = |archivo: &str| -> Vec<i32> {
+                hound::WavReader::open(carpeta.join(archivo)).unwrap()
+                    .samples::<i32>().map(Result::unwrap).collect()
+            };
+            let click = leer("01 CLICK.wav");
+            let guia = leer("02 GUIA.wav");
+            for (segundo, _) in &avisos {
+                let cuadro = (segundo * 44_100.0 / velocidad).round() as usize;
+                assert!(click[cuadro..cuadro + 100].iter().any(|m| m.abs() > 1000));
+                assert!(guia[cuadro..cuadro + 100].iter().any(|m| m.abs() > 1000));
+                if cuadro > 441 {
+                    assert!(guia[cuadro - 441..cuadro - 1].iter().all(|m| m.abs() <= 1000));
+                }
+            }
+            let uno = (2.0 / velocidad * 44_100.0).round() as usize;
+            assert!(click[uno..uno + 100].iter().any(|m| m.abs() > 1000));
+            assert!(guia[uno..].iter().all(|m| *m == 0));
+        }
         fs::remove_dir_all(destino).unwrap();
     }
 

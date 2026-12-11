@@ -90,9 +90,10 @@ pub fn click(
     tiempos: u32,
     inicio: f32,
     conteo: u32,
+    sonido: u32,
     motor: State<'_, Motor>,
 ) -> Result<(), String> {
-    motor.click(bpm, tiempos, inicio, conteo)
+    motor.click(bpm, tiempos, inicio, conteo, sonido)
 }
 
 /// La voz guía: qué frase suena en qué segundo de la canción (la arma la interfaz).
@@ -190,6 +191,11 @@ pub fn abrir_carpeta(ruta: String) -> Result<(), String> {
         .spawn()
         .map(|_| ())
         .map_err(|e| format!("No se pudo abrir la carpeta: {e}"))
+}
+
+#[tauri::command]
+pub fn salidas(lados: Vec<u32>, motor: State<'_, Motor>) -> Result<(), String> {
+    motor.salidas(&lados)
 }
 
 #[tauri::command]

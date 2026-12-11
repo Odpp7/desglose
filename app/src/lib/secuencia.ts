@@ -25,7 +25,7 @@ import { listen } from "@tauri-apps/api/event";
 import { avisarCambio } from "./cambios";
 import { cambiarEstado, guardarPistas, listarCanciones, listarPistas } from "./db";
 
-export type Modo = "base" | "voces" | "guitarras" | "synth";
+export type Modo = "base" | "voces" | "guitarras" | "synth" | "trompeta" | "violin" | "cuerdas" | "metales" | "saxofon" | "percusion";
 
 export type Avance = {
   modo: Modo;

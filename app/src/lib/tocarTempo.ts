@@ -19,13 +19,18 @@ export function agregarToque(toques: number[], ahora: number): number[] {
 }
 
 /**
- * El BPM de los toques, redondeado a entero (las canciones de estudio casi siempre
- * van a un BPM entero; se afina después con − y +). `null` con menos de 2 toques.
+ * Estima el pulso conservando décimas de BPM. Una pausa accidental entre
+ * palmadas no altera toda la estimación cuando ya hay varios intervalos.
  */
-export function bpmDeToques(toques: number[]): number | null {
+export function bpmDeToques(toques: number[], unidadesPorToque = 1, velocidad = 1): number | null {
   if (toques.length < 2) return null;
-  const promedio = (toques[toques.length - 1] - toques[0]) / (toques.length - 1);
-  return limitarBpm(Math.round(60000 / promedio));
+  const intervalos = toques.slice(1).map((t, i) => t - toques[i]).filter(ms => ms > 0);
+  if (!intervalos.length) return null;
+  intervalos.sort((a, b) => a - b);
+  const mediana = intervalos[Math.floor(intervalos.length / 2)];
+  const validos = intervalos.filter(ms => Math.abs(ms - mediana) <= mediana * 0.25);
+  const promedio = validos.reduce((s, ms) => s + ms, 0) / validos.length;
+  return limitarBpm(Math.round(600000 * unidadesPorToque / (promedio * velocidad)) / 10);
 }
 
 export function limitarBpm(bpm: number) {

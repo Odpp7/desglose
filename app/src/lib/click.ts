@@ -18,6 +18,7 @@ export type Click = {
   inicio: number;
   /** Compases de entrada que suenan antes del primer tiempo. */
   conteo: number;
+  sonido: number;
   /** Compases de espacio que se añaden antes del audio original. */
   entradaCompases: number;
   /** 1 = volumen normal. */
@@ -25,6 +26,10 @@ export type Click = {
   activo: boolean;
   /** La voz guía va con el click: sin BPM no sabe dónde contar. */
   guiaActiva: boolean;
+  /** Reserva un compás antes del 1 y anuncia la primera sección al final del conteo. */
+  guiaEntrada: boolean;
+  /** Primer sonido de las pistas, calculado en el editor. */
+  inicioMusica?: number;
   guiaVolumen: number;
   /** Compases antes de cada sección; null = automático (1, o 2 si el compás es corto). */
   anticipacion: number | null;
@@ -50,12 +55,15 @@ export function segundosPorCompas(click: Click) {
 
 /** El motor recibe desfases en milisegundos; todas las franjas usan ese mismo retraso. */
 export function entradaEnMs(click: Click) {
-  return Math.ceil(click.entradaCompases * segundosPorCompas(click) * 1000);
+  const compas = segundosPorCompas(click);
+  const minimoGuia = click.guiaEntrada ? compas - (click.inicioMusica ?? click.inicio) : 0;
+  return Math.ceil(Math.max(click.entradaCompases * compas, minimoGuia) * 1000);
 }
 
 /** El primer golpe y el conteo en el reloj que incluye la entrada. */
 export function clickEnLinea(click: Click, entrada: number): Click {
-  if (entrada <= 0 || !click.bpm) return click;
+  if (!click.bpm) return click;
+  if (entrada <= 0) return click.guiaEntrada ? { ...click, conteo: Math.max(1, click.conteo) } : click;
   const inicio = click.inicio + entrada;
   // El primer pulso que cabe en la línea puede estar a mitad de un compás.
   const conteo = Math.max(click.conteo, Math.ceil(inicio / segundosPorCompas(click)));
@@ -70,10 +78,12 @@ function desdeCancion(c: Cancion): Click {
     compas: c.compas,
     inicio: c.inicio_click,
     conteo: c.conteo,
+    sonido: c.click_sonido ?? 0,
     entradaCompases: c.entrada_compases,
     volumen: c.click_volumen,
     activo: !!c.click_activo,
     guiaActiva: !!c.guia_activa,
+    guiaEntrada: !!c.guia_entrada,
     guiaVolumen: c.guia_volumen,
     anticipacion: c.anticipacion,
   };
@@ -100,7 +110,8 @@ export function useClick(cancion: Cancion | null | undefined) {
     setEstado({ id, click: nuevo });
     // El fader y "tocar el tempo" mandan muchos cambios: se guarda solo el último.
     clearTimeout(esperas.current.get(id));
-    esperas.current.set(id, setTimeout(() => {
+    const guardar = () => {
+      esperas.current.delete(id);
       guardarClick(id, {
         bpm: nuevo.bpm,
         compas: nuevo.compas,
@@ -108,12 +119,18 @@ export function useClick(cancion: Cancion | null | undefined) {
         conteo: nuevo.conteo,
         entrada_compases: nuevo.entradaCompases,
         click_volumen: nuevo.volumen,
+        click_sonido: nuevo.sonido,
         click_activo: nuevo.activo ? 1 : 0,
         guia_activa: nuevo.guiaActiva ? 1 : 0,
+        guia_entrada: nuevo.guiaEntrada ? 1 : 0,
         guia_volumen: nuevo.guiaVolumen,
         anticipacion: nuevo.anticipacion,
       }).catch((e) => console.error("No se pudo guardar el click", e));
-    }, ESPERA_GUARDAR_MS));
+    };
+    // Al aplicar el ajuste completo, se guarda de inmediato. El fader y los
+    // toques sucesivos todavía se agrupan para evitar escrituras por pulso.
+    if (cambio.guiaEntrada !== undefined) guardar();
+    else esperas.current.set(id, setTimeout(guardar, ESPERA_GUARDAR_MS));
   }
 
   return [click, cambiar] as const;

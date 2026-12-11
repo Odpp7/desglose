@@ -8,7 +8,7 @@ En las secuencias de alabanza la guía anuncia la siguiente sección **un compá
 | --- | --- | --- | --- | --- |
 | "Coro" | "2" | "3" | "4" | Empieza el coro |
 
-Al inicio de la canción se usa un conteo de entrada (por ejemplo un compás de click más "Intro, 2, 3, 4").
+Al usar «Probar click y guía» en 4/4, la entrada dice «1, 2, 3, Intro» durante el compás anterior. La banda entra en el siguiente «1». Si la primera sección tiene otro nombre o una frase elegida por el encargado, se anuncia esa frase. Sin secciones todavía se puede ensayar la entrada con «Intro». Se puede activar o desactivar este conteo desde el panel de BPM.
 
 **Lo que se encontró**
 
@@ -43,7 +43,7 @@ Al inicio de la canción se usa un conteo de entrada (por ejemplo un compás de 
 
 **Reglas que usa la app (decididas con base en lo anterior)**
 
-1. **Conteo de entrada:** 1 compás de click y luego "Intro, 2, 3, 4" (o "1, 2, 3, 4" si la canción arranca con voz). Configurable a 2 compases.
+1. **Conteo de entrada:** con la entrada hablada activada, la voz cuenta y dice el nombre en el último pulso del compás de aviso. La app completa el espacio que falte antes del primer tiempo. Las canciones con la configuración anterior conservan el aviso con el nombre primero.
 2. **Anticipación por defecto:** 1 compás antes de cada sección, que es lo estándar en secuencias de alabanza.
 3. **Tempos rápidos:** si un compás dura menos de 1,6 segundos (por ejemplo, más de 150 BPM en 4/4), la app sugiere 2 compases de anticipación para que el nombre se alcance a decir. Es un valor inicial que se ajusta al probar.
 4. **Nombres largos:** si el nombre no cabe en un tiempo, se recorta el conteo ("Instrumental... 3, 4").

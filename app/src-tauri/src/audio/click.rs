@@ -20,6 +20,7 @@ pub struct Click {
     tiempos_por_compas: u64,
     rate: f64,
     inicio: f64, // cuadro donde cae el primer tiempo de la canción
+    sonido: u32,
     desde: f64,  // cuadro donde empieza a sonar: el inicio menos el conteo de entrada
 }
 
@@ -36,8 +37,14 @@ impl Click {
             tiempos_por_compas,
             rate,
             inicio,
+            sonido: 0,
             desde: inicio - (conteo as u64 * tiempos_por_compas) as f64 * cuadros_por_tiempo,
         }
+    }
+
+    pub fn con_sonido(mut self, sonido: u32) -> Self {
+        self.sonido = sonido;
+        self
     }
 
     // Devuelve la muestra del click en un cuadro de la canción (0 = inicio).
@@ -67,13 +74,31 @@ impl Click {
         } else {
             HZ_TIEMPO
         };
-        (VOLUMEN * (TAU * hz * segundos).sin() * (-CAIDA * segundos).exp()) as f32
+        let fase = TAU * hz * segundos;
+        let (tono, caida) = match self.sonido {
+            1 => (0.72 * (fase * 0.82).sin() + 0.28 * (fase * 1.43).sin(), 190.0),
+            2 => (0.50 * (fase * 1.55).sin() + 0.32 * (fase * 2.37).sin()
+                + 0.18 * (fase * 3.71).sin(), 340.0),
+            _ => (fase.sin(), CAIDA),
+        };
+        (VOLUMEN * tono * (-caida * segundos).exp()) as f32
     }
 }
 
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn los_sonidos_cambian_el_timbre_y_conservan_el_pulso() {
+        let clasico = Click::new(120.0, 4, 48_000, 0.5, 0);
+        for sonido in [1, 2] {
+            let otro = clasico.con_sonido(sonido);
+            assert_eq!(otro.muestra(23_999), 0.0);
+            assert_ne!(otro.muestra(24_012), clasico.muestra(24_012));
+            assert_eq!(inicios(&otro, 60_000), inicios(&clasico, 60_000));
+        }
+    }
 
     // Devuelve los cuadros donde empieza cada click.
     fn inicios(click: &Click, cuadros: u64) -> Vec<u64> {

@@ -69,6 +69,7 @@ pub fn run() {
             commands::cancelar_exportacion,
             commands::abrir_carpeta,
             commands::volumen,
+            commands::salidas,
             commands::mute,
             commands::solo,
             biblioteca::copiar_cancion,

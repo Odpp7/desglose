@@ -90,21 +90,27 @@ export function calcularGuia(
   const paso = pasoDeConteo(click.compas);
   const cuentas = click.compas / paso; // números por compás: 4/4 → 4, 6/8 → 2
   const porDefecto = click.anticipacion ?? anticipacionAutomatica(click);
-  const etiquetas = nombres(secciones);
+  // La entrada también se puede ensayar antes de marcar las secciones.
+  const lista: Seccion[] = click.guiaEntrada && !secciones.length
+    ? [{ tipo: "Intro", inicio: 0, origen: "manual" }]
+    : secciones;
+  const etiquetas = nombres(lista);
 
-  secciones.forEach((seccion, i) => {
-    const fin = (secciones[i + 1]?.inicio ?? duracion) + entrada;
+  lista.forEach((seccion, i) => {
+    const fin = (lista[i + 1]?.inicio ?? duracion) + entrada;
     // El inicio de Intro se puede mover. El aviso se mantiene sobre el click,
     // incluso si la sección se ajustó libremente con Alt. La tolerancia cubre
     // el redondeo a milisegundos del editor de secciones.
-    const primerCompas = Math.max(0, Math.floor((seccion.inicio - click.inicio + 0.001) / compas));
-    const empieza = entrada + (i === 0 ? click.inicio + primerCompas * compas : seccion.inicio);
-    if (fin - empieza < compas) return; // menos de un compás: sin aviso
+    const distancia = (seccion.inicio - click.inicio) / compas;
+    const primerCompas = Math.max(0, click.guiaEntrada ? Math.round(distancia) : Math.floor(distancia + 0.001 / compas));
+    const inicioAutomatico = i === 0 && click.guiaEntrada ? click.inicioMusica : undefined;
+    const empieza = entrada + (inicioAutomatico ?? (i === 0 ? click.inicio + primerCompas * compas : seccion.inicio));
+    if (inicioAutomatico === undefined && fin - empieza < compas) return;
 
     const pedidos = seccion.anticipacion ?? click.anticipacion ?? (i === 0 ? 1 : porDefecto);
     // Con entrada, la primera frase debe caber. Si solo hay un compás,
     // una canción rápida también puede anunciar «Intro» en ese compás.
-    const compases = i === 0 && entrada > 0
+    const compases = inicioAutomatico !== undefined ? 1 : i === 0 && (entrada > 0 || click.guiaEntrada)
       ? Math.min(pedidos, Math.max(1, Math.floor((empieza + 1e-9) / compas)))
       : pedidos;
     const inicio = empieza - compases * compas;
@@ -113,10 +119,20 @@ export function calcularGuia(
 
     // Lo que se dice: el nombre al principio y el conteo en el último compás.
     const dichos: Evento[] = [];
-    if (frase) dichos.push([inicio, frase]);
-    const ocupadoHasta = frase ? inicio + (frases.get(frase) ?? 0) + MARGEN : -Infinity;
+    const entradaHablada = i === 0 && click.guiaEntrada;
+    const lugarNombre = entradaHablada ? inicio + (cuentas - 1) * paso * tiempo : inicio;
+    if (entradaHablada) {
+      for (let n = 1; n <= cuentas; n++) {
+        const palabra = n === cuentas && frase ? frase : String(n);
+        if (frases.has(palabra)) dichos.push([inicio + (n - 1) * paso * tiempo, palabra]);
+      }
+    } else if (frase) {
+      dichos.push([inicio, frase]);
+    }
+    const ocupadoHasta = frase ? lugarNombre + (frases.get(frase) ?? 0) + MARGEN : -Infinity;
     const ultimo = empieza - compas;
     for (let n = 1; n <= cuentas; n++) {
+      if (entradaHablada && compases === 1) break;
       // Con 1 compás, el "1" es el nombre. Con 2, el último compás cuenta desde 1.
       if (n === 1 && compases === 1 && frase) continue;
       const segundo = ultimo + (n - 1) * paso * tiempo;
@@ -131,7 +147,7 @@ export function calcularGuia(
       indice: i,
       inicio: Math.max(0, inicio),
       fin: empieza,
-      texto: textoDe(validos, validos.some(([, f]) => f === frase) ? frase : null),
+      texto: entradaHablada ? validos.map(([, f]) => f).join(" · ") : textoDe(validos, validos.some(([, f]) => f === frase) ? frase : null),
       compases,
       apagada,
     });

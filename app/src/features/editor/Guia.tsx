@@ -47,7 +47,7 @@ export function FranjaGuia(props: Props) {
         onMouseDown={(e) => e.stopPropagation()}
         className={`${base} flex cursor-default items-center px-3 text-[11.5px] text-fg-3`}
       >
-        Define el BPM (arriba, en la fila de datos) para que la voz guía sepa dónde contar.
+        Abre «BPM» y pulsa «Probar entrada» para escuchar cómo entra la banda.
       </div>
     );
   }
@@ -109,12 +109,13 @@ export function FranjaGuia(props: Props) {
         const movida = arrastre?.clave === clave ? arrastre.inicio : null;
         if (m.clase === "seccion") {
           const inicio = Math.max(0, movida ?? m.inicio);
-          const color = colorDe(props.secciones?.[m.indice]?.tipo ?? "");
+          const seccion = props.secciones?.[m.indice];
+          const color = colorDe(seccion?.tipo ?? "Intro");
           return (
             <div
               key={clave}
-              onMouseDown={(e) => arrastrar(e, m, clave)}
-              title={m.apagada ? "Sin aviso. Clic para volver a ponerlo." : `${m.texto} · arrastra para avisar antes o después`}
+              onMouseDown={seccion ? (e) => arrastrar(e, m, clave) : undefined}
+              title={!seccion ? "Conteo de entrada del panel de BPM" : m.apagada ? "Sin aviso. Clic para volver a ponerlo." : `${m.texto} · arrastra para avisar antes o después`}
               style={{
                 left: x(inicio),
                 width: Math.max(14, x(m.fin) - x(inicio)),

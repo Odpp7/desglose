@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useParams } from "react-router";
 import { EstadoCancion } from "../../components/EstadoCancion";
 import { IconoNota } from "../../components/icons";
@@ -11,7 +11,6 @@ import { formatoDuracion } from "../../lib/formato";
 import { crearSecuencia, useAvance } from "../../lib/secuencia";
 import { recordarCancion } from "../../lib/sesion";
 import { Editor } from "../editor/Editor";
-import { DatoBpm } from "../editor/EditorClick";
 import { BotonCancelar, BotonesSeparar, EstadoFila, FaltaClave, Progreso } from "./Separacion";
 import { SelectorTono } from "./SelectorTono";
 
@@ -39,18 +38,21 @@ export function CancionPage() {
 
   // Se vuelve a leer si algo cambia en la biblioteca (renombrar, terminar de separar...).
   useEffect(() => {
-    obtenerCancion(id).then(
-      (c) => {
+    let vigente = true;
+    Promise.all([obtenerCancion(id), listarPistas(id)]).then(
+      ([c, pistasDeCancion]) => {
+        if (!vigente) return;
         setCancion(c);
+        setPistas(pistasDeCancion);
         recordarCancion(c ? c.id : null);
       },
-      () => setCancion(null),
+      () => { if (vigente) setCancion(null); },
     );
-    listarPistas(id).then(setPistas, () => setPistas([]));
-    hayClaveMvsep().then(setHayClave, () => setHayClave(false));
+    hayClaveMvsep().then(hay => { if (vigente) setHayClave(hay); }, () => { if (vigente) setHayClave(false); });
+    return () => { vigente = false; };
   }, [id, version]);
 
-  if (cancion === undefined || (cancion && !click)) return null;
+  if (cancion === undefined || (cancion && (cancion.id !== id || !click))) return null;
   if (cancion === null || !click) {
     return <p className="p-8 text-center text-fg-3">Esta canción ya no existe. Elige otra en la biblioteca.</p>;
   }
@@ -61,6 +63,19 @@ export function CancionPage() {
   const separadas = pistas
     .filter((p) => !p.propia)
     .map((p) => ({ instrumento: p.instrumento, archivo: p.archivo, vacia: !!p.vacia }));
+
+  const filaDatos = (controlBpm: ReactNode) => (
+    <div className="flex min-w-0 items-stretch overflow-hidden border-b border-line">
+      <div className="min-w-[120px] border-r border-line px-4 py-2">
+        <div className="text-[10px] font-semibold tracking-wider text-fg-3 uppercase">Tonalidad</div>
+        <SelectorTono tono={cancion.tono} alElegir={(tono) => cambiarTono(cancion.id, tono).then(avisarCambio)} />
+      </div>
+      {controlBpm}
+      <Dato titulo="Duración" valor={formatoDuracion(cancion.duracion_ms)} />
+      <Dato titulo="Pistas" valor={lista ? String(suenan) : "—"} />
+      <Pasos hechos={[lista, lista && click.bpm !== null, lista && haySecciones]} />
+    </div>
+  );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -93,20 +108,6 @@ export function CancionPage() {
         </div>
       </div>
 
-      <div className="flex min-w-0 items-stretch overflow-hidden border-b border-line">
-        <div className="min-w-[120px] border-r border-line px-4 py-2">
-          <div className="text-[10px] font-semibold tracking-wider text-fg-3 uppercase">Tonalidad</div>
-          <SelectorTono
-            tono={cancion.tono}
-            alElegir={(tono) => cambiarTono(cancion.id, tono).then(avisarCambio)}
-          />
-        </div>
-        {lista ? <DatoBpm click={click} alCambiar={cambiarClick} /> : <Dato titulo="BPM" valor="—" />}
-        <Dato titulo="Duración" valor={formatoDuracion(cancion.duracion_ms)} />
-        <Dato titulo="Pistas" valor={lista ? String(suenan) : "—"} />
-        <Pasos hechos={[lista, lista && click.bpm !== null, lista && haySecciones]} />
-      </div>
-
       {lista ? (
         // `key`: al abrir otra canción, el editor empieza de cero (velocidad y tono normales).
         <Editor
@@ -116,13 +117,17 @@ export function CancionPage() {
           click={click}
           alCambiarClick={cambiarClick}
           alTenerSecciones={setHaySecciones}
+          filaDatos={filaDatos}
         />
       ) : (
-        <div className="flex-1 overflow-auto">
-          {cancion.estado === "nueva" && <SinSecuencia id={id} hayClave={hayClave} />}
-          {cancion.estado === "separando" && <ProgresoBase id={id} />}
-          {cancion.estado === "error" && <Fallo id={id} mensaje={cancion.error} hayClave={hayClave} />}
-        </div>
+        <>
+          {filaDatos(<Dato titulo="BPM" valor="—" />)}
+          <div className="flex-1 overflow-auto">
+            {cancion.estado === "nueva" && <SinSecuencia id={id} hayClave={hayClave} />}
+            {cancion.estado === "separando" && <ProgresoBase id={id} />}
+            {cancion.estado === "error" && <Fallo id={id} mensaje={cancion.error} hayClave={hayClave} />}
+          </div>
+        </>
       )}
     </div>
   );

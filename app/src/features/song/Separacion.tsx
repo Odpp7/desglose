@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { Confirmar } from "../../components/Confirmar";
 import type { Cancion } from "../../lib/db";
 import type { PistaMotor } from "../../lib/engine";
+import { instrumento } from "../../lib/instrumentos";
 import {
   alternarSeparacion,
   cancelarSecuencia,
@@ -163,6 +164,8 @@ const OPCIONALES: {
   },
 ];
 
+const EXTRAS = ["trompeta", "violin", "cuerdas", "metales", "saxofon", "percusion"] as const;
+
 /**
  * Los botones "Separar" de la barra de arriba (como "Extraer" en la captura de
  * referencia). Cada uno es una separación opcional que el encargado decide hacer.
@@ -184,6 +187,20 @@ export function BotonesSeparar({
   const [errorCambio, setErrorCambio] = useState("");
   const tiene = (instrumento: string, sonando = false) =>
     pistas.some((p) => p.instrumento === instrumento && (!sonando || !p.vacia));
+  const hayExtras = EXTRAS.some(modo => tiene(modo));
+
+  async function separarExtra(modo: typeof EXTRAS[number]) {
+    setErrorCambio("");
+    if (!hayClave) return setErrorCambio("Agrega la clave de MVSep en Ajustes para separar más instrumentos.");
+    setCambiando(true);
+    try {
+      await crearSecuencia(cancion.id, modo);
+    } catch (e) {
+      setErrorCambio(String(e));
+    } finally {
+      setCambiando(false);
+    }
+  }
 
   async function alternar(modo: Modo, hecha: boolean, sonando: boolean) {
     setCambiando(true);
@@ -214,8 +231,9 @@ export function BotonesSeparar({
           const hecha = tiene(o.hecha);
           const aplica = tiene(o.pista);
           const corriendo = avance?.modo === o.modo;
-          const deshabilitado = (!hecha && !aplica) || !!avance || cambiando;
-          const titulo = hecha
+          const synthBloqueado = o.modo === "synth" && hayExtras;
+          const deshabilitado = synthBloqueado || (!hecha && !aplica) || !!avance || cambiando;
+          const titulo = synthBloqueado ? "Separar o restaurar Synth cambiaría la pista Otros de la que ya se extrajeron instrumentos." : hecha
             ? "Volver a la pista original"
             : !aplica
               ? `Esta canción casi no tiene ${o.pista === "otros" ? "\"otros\"" : o.pista}`
@@ -242,6 +260,22 @@ export function BotonesSeparar({
             </button>
           );
         })}
+        <select
+          aria-label="Más instrumentos"
+          title={tiene("otros", true) ? "Cada instrumento se extrae de Otros con un trabajo de MVSep." : "La pista Otros está vacía o no está disponible."}
+          value=""
+          disabled={!tiene("otros", true) || !!avance || cambiando}
+          onChange={e => {
+            const modo = EXTRAS.find(extra => extra === e.target.value);
+            if (modo && !tiene(modo)) void separarExtra(modo);
+          }}
+          className="rounded-lg border border-line-2 bg-ink-2 px-2 py-1.5 text-[12.5px] font-semibold text-fg hover:border-accent/70 disabled:opacity-50"
+        >
+          <option value="">Más instrumentos</option>
+          {EXTRAS.map(modo => <option key={modo} value={modo} disabled={tiene(modo)}>
+            {instrumento(modo).nombre}{tiene(modo) ? " ✓" : ""}
+          </option>)}
+        </select>
       </div>
 
       {recuperar && (

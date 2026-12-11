@@ -29,10 +29,13 @@ export type Cancion = {
   conteo: number;
   entrada_compases: number;
   click_volumen: number;
+  click_sonido: number;
   click_activo: number;
   /** La voz guía: encendida (0/1), volumen y compases de anticipación (null = automático). */
   guia_activa: number;
   guia_volumen: number;
+  guia_entrada: number;
+  salidas: string;
   anticipacion: number | null;
 };
 
@@ -131,6 +134,11 @@ export async function borrarCancion(id: number) {
   await db.execute("DELETE FROM canciones WHERE id = $1", [id]);
 }
 
+export async function guardarSalidas(id: number, salidas: Record<string, number>) {
+  const db = await base();
+  await db.execute("UPDATE canciones SET salidas = $1 WHERE id = $2", [JSON.stringify(salidas), id]);
+}
+
 export async function cambiarTono(id: number, tono: string | null) {
   const db = await base();
   await db.execute("UPDATE canciones SET tono = $1 WHERE id = $2", [tono, id]);
@@ -147,15 +155,17 @@ export async function guardarClick(
     | "conteo"
     | "entrada_compases"
     | "click_volumen"
+    | "click_sonido"
     | "click_activo"
     | "guia_activa"
     | "guia_volumen"
+    | "guia_entrada"
     | "anticipacion"
   >,
 ) {
   const db = await base();
   await db.execute(
-    "UPDATE canciones SET bpm = $1, compas = $2, inicio_click = $3, conteo = $4, click_volumen = $5, click_activo = $6, guia_activa = $7, guia_volumen = $8, anticipacion = $9, entrada_compases = $10 WHERE id = $11",
+    "UPDATE canciones SET bpm = $1, compas = $2, inicio_click = $3, conteo = $4, click_volumen = $5, click_activo = $6, guia_activa = $7, guia_volumen = $8, anticipacion = $9, entrada_compases = $10, guia_entrada = $11, click_sonido = $12 WHERE id = $13",
     [
       c.bpm,
       c.compas,
@@ -167,6 +177,8 @@ export async function guardarClick(
       c.guia_volumen,
       c.anticipacion,
       c.entrada_compases,
+      c.guia_entrada,
+      c.click_sonido,
       id,
     ],
   );

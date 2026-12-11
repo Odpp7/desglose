@@ -35,6 +35,7 @@ pub(super) struct ControlPista {
     volumen: AtomicU32, // f32 guardado como bits: no existe un f32 atómico
     pub(super) mute: AtomicBool,
     solo: AtomicBool,
+    salida: AtomicU32,
 }
 
 impl ControlPista {
@@ -43,6 +44,7 @@ impl ControlPista {
             volumen: AtomicU32::new(1.0f32.to_bits()),
             mute: AtomicBool::new(false),
             solo: AtomicBool::new(false),
+            salida: AtomicU32::new(0),
         }
     }
 
@@ -59,6 +61,7 @@ pub(super) struct Compartido {
     cortes: AtomicU64,
     cuadros_sonados: AtomicU64, // el reloj: cuadros que ya salieron desde el último salto
     bpm: AtomicU32,             // f32 guardado como bits, igual que el volumen
+    sonido_click: AtomicU32,
     tiempos_por_compas: AtomicU32,
     inicio_click: AtomicU32, // f32 como bits: segundo donde cae el primer tiempo
     conteo: AtomicU32,       // compases de entrada antes del primer tiempo
@@ -89,6 +92,7 @@ impl Compartido {
             cortes: AtomicU64::new(0),
             cuadros_sonados: AtomicU64::new(0),
             bpm: AtomicU32::new(120.0f32.to_bits()),
+            sonido_click: AtomicU32::new(0),
             tiempos_por_compas: AtomicU32::new(4),
             inicio_click: AtomicU32::new(0.0f32.to_bits()),
             conteo: AtomicU32::new(0),
@@ -293,8 +297,11 @@ impl Motor {
         self.con_compartido(|c| c.reproduciendo.store(false, Ordering::Relaxed))
     }
 
-    pub fn click(&self, bpm: f32, tiempos_por_compas: u32, inicio: f32, conteo: u32) -> Result<(), String> {
-        self.con_compartido(|c| c.fijar_click(bpm, tiempos_por_compas, inicio, conteo))
+    pub fn click(&self, bpm: f32, tiempos_por_compas: u32, inicio: f32, conteo: u32, sonido: u32) -> Result<(), String> {
+        self.con_compartido(|c| {
+            c.sonido_click.store(sonido, Ordering::Relaxed);
+            c.fijar_click(bpm, tiempos_por_compas, inicio, conteo);
+        })
     }
 
     pub fn fijar_banco(&self, banco: Banco) {
@@ -331,6 +338,14 @@ impl Motor {
     /// (para exportar).
     pub fn guia_para(&self, avisos: &[(f64, String)]) -> Guia {
         Guia::new(&self.banco.lock().unwrap(), avisos)
+    }
+
+    pub fn salidas(&self, lados: &[u32]) -> Result<(), String> {
+        self.con_compartido(|c| {
+            for (i, pista) in c.pistas.iter().enumerate() {
+                pista.salida.store(lados.get(i).copied().unwrap_or(0), Ordering::Relaxed);
+            }
+        })
     }
 
     pub fn volumen(&self, indice: usize, valor: f32) -> Result<(), String> {
@@ -437,7 +452,8 @@ impl Mezclador {
         let tiempos = self.compartido.tiempos_por_compas.load(Ordering::Relaxed);
         let inicio = f32::from_bits(self.compartido.inicio_click.load(Ordering::Relaxed));
         let conteo = self.compartido.conteo.load(Ordering::Relaxed);
-        self.click = Click::new(bpm, tiempos, self.rate, inicio, conteo);
+        self.click = Click::new(bpm, tiempos, self.rate, inicio, conteo)
+            .con_sonido(self.compartido.sonido_click.load(Ordering::Relaxed));
 
         // La guía solo se vuelve a tomar si cambió, y sin esperar: si justo la
         // están cambiando, se toma en el bloque siguiente.
@@ -476,20 +492,23 @@ impl Mezclador {
         let posicion = self.cuadro as f64;
         let (izquierda, derecha) = self.siguiente_pistas()?;
         let generado = self.siguiente_generado(posicion, 1.0);
-        Some((izquierda + generado, derecha + generado))
+        Some((izquierda + generado.0, derecha + generado.1))
     }
 
     // El click y la guía: van después de las pistas en los controles (click, guía).
     // No pasan por el estirador: no cambian de tono ni se estiran.
-    fn siguiente_generado(&mut self, posicion: f64, velocidad: f64) -> f32 {
+    fn siguiente_generado(&mut self, posicion: f64, velocidad: f64) -> (f32, f32) {
         let click = self.colas.len();
         let guia = click + 1;
         for indice in [click, guia] {
             let ganancia = &mut self.ganancias[indice];
             *ganancia += (self.objetivos[indice] - *ganancia).clamp(-self.paso_rampa, self.paso_rampa);
         }
-        self.click.muestra_en(posicion, velocidad) * self.ganancias[click]
-            + self.guia.muestra_en(posicion, self.rate, velocidad) * self.ganancias[guia]
+        let c = self.click.muestra_en(posicion, velocidad) * self.ganancias[click];
+        let g = self.guia.muestra_en(posicion, self.rate, velocidad) * self.ganancias[guia];
+        let c = enviar(c, c, self.compartido.pistas[click].salida.load(Ordering::Relaxed));
+        let g = enviar(g, g, self.compartido.pistas[guia].salida.load(Ordering::Relaxed));
+        (c.0 + g.0, c.1 + g.1)
     }
 
     // Suma las pistas, sin el click. Avanza un cuadro en la canción.
@@ -521,8 +540,11 @@ impl Mezclador {
                 (self.objetivos[indice] - *ganancia).clamp(-self.paso_rampa, self.paso_rampa);
 
             if cola.slots() >= 2 {
-                izquierda += cola.pop().unwrap_or(0.0) * *ganancia;
-                derecha += cola.pop().unwrap_or(0.0) * *ganancia;
+                let i = cola.pop().unwrap_or(0.0) * *ganancia;
+                let d = cola.pop().unwrap_or(0.0) * *ganancia;
+                let (i, d) = enviar(i, d, self.compartido.pistas[indice].salida.load(Ordering::Relaxed));
+                izquierda += i;
+                derecha += d;
             }
         }
 
@@ -602,8 +624,8 @@ impl Mezclador {
 
         for (numero, cuadro) in datos.chunks_mut(canales).enumerate() {
             let generado = self.siguiente_generado(posicion + numero as f64 * velocidad, velocidad);
-            let izquierda = self.estirador.salida[numero * 2] + generado;
-            let derecha = self.estirador.salida[numero * 2 + 1] + generado;
+            let izquierda = self.estirador.salida[numero * 2] + generado.0;
+            let derecha = self.estirador.salida[numero * 2 + 1] + generado.1;
             poner_cuadro(cuadro, izquierda, derecha);
         }
 
@@ -621,6 +643,15 @@ impl Mezclador {
 }
 
 // Escribe un cuadro en el formato de la tarjeta; los canales de más quedan en silencio.
+pub(crate) fn enviar(izquierda: f32, derecha: f32, lado: u32) -> (f32, f32) {
+    let mono = (izquierda + derecha) * 0.5;
+    match lado {
+        1 => (mono, 0.0),
+        2 => (0.0, mono),
+        _ => (izquierda, derecha),
+    }
+}
+
 fn poner_cuadro<T>(cuadro: &mut [T], izquierda: f32, derecha: f32)
 where
     T: Sample + FromSample<f32>,

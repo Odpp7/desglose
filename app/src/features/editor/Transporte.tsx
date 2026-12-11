@@ -32,13 +32,14 @@ type Props = {
   alCambiarEstudio: (estudio: Estudio) => void;
   alError: (e: string) => void;
   alExportar: () => void;
+  salida: React.ReactNode;
 };
 
 const VELOCIDAD_MINIMA = 0.5;
 const VELOCIDAD_MAXIMA = 1.5;
 const SEMITONOS_MAXIMOS = 6;
 
-export function Transporte({ duracion, estudio, tono, click, alCambiarClick, alCambiarEstudio, alError, alExportar }: Props) {
+export function Transporte({ duracion, estudio, tono, click, alCambiarClick, alCambiarEstudio, alError, alExportar, salida }: Props) {
   const [reproduciendo, setReproduciendo] = useState(false);
   const tiempo = useRef<HTMLSpanElement>(null);
   const sonando = useRef(false);
@@ -154,7 +155,7 @@ export function Transporte({ duracion, estudio, tono, click, alCambiarClick, alC
         </Paso>
       </Bloque>
 
-      <Bloque titulo="Click" apagado={click.bpm === null ? "Primero define el BPM, arriba en la fila de datos" : undefined}>
+      <Bloque titulo="Click" apagado={click.bpm === null ? "Abre «BPM» para preparar la entrada" : undefined}>
         <Segmentos
           opciones={["Apagado", "Encendido"]}
           elegido={click.activo && click.bpm !== null ? 1 : 0}
@@ -176,7 +177,7 @@ export function Transporte({ duracion, estudio, tono, click, alCambiarClick, alC
         />
       </Bloque>
 
-      <Bloque titulo="Guía" apagado={click.bpm === null ? "Primero define el BPM, arriba en la fila de datos" : undefined}>
+      <Bloque titulo="Guía" apagado={click.bpm === null ? "Abre «BPM» para preparar la entrada" : undefined}>
         <Segmentos
           opciones={["Apagada", "Encendida"]}
           elegido={click.guiaActiva && click.bpm !== null ? 1 : 0}
@@ -198,7 +199,8 @@ export function Transporte({ duracion, estudio, tono, click, alCambiarClick, alC
         />
       </Bloque>
 
-      <div className="ml-auto flex items-center pr-2">
+      <div className="ml-auto flex items-center gap-2 pr-2">
+        {salida}
         <button
           onClick={alExportar}
           title="Arma el paquete para REAPER tal como suena ahora (pistas, click, guía, velocidad y tono)"

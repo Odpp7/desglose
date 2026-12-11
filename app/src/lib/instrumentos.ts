@@ -15,6 +15,12 @@ export const INSTRUMENTOS: Record<string, { nombre: string; color: string }> = {
   "guitarra-lead": { nombre: "Guitarra lead", color: "#5fd0a6" },
   "guitarra-ritmica": { nombre: "Guitarra rítmica", color: "#7fc7e8" },
   synth: { nombre: "Synth", color: "#6fc3f0" },
+  trompeta: { nombre: "Trompeta", color: "#eca96b" },
+  violin: { nombre: "Violín", color: "#d397e8" },
+  cuerdas: { nombre: "Cuerdas", color: "#b39df2" },
+  metales: { nombre: "Metales", color: "#e4ba67" },
+  saxofon: { nombre: "Saxofón", color: "#68c9bc" },
+  percusion: { nombre: "Percusión", color: "#e68e7f" },
   otros: { nombre: "Otros", color: "#a2b0d8" },
 };
 

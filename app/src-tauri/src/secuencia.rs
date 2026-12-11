@@ -61,7 +61,7 @@ const SYNTH: Modelo = Modelo {
 
 /// Orden en que aparecen las pistas. Una pista dividida ("voz", "guitarra")
 /// deja de existir y en su lugar aparecen sus partes.
-const ORDEN: [&str; 12] = [
+const ORDEN: &[&str] = &[
     "voz",
     "voz-lider",
     "coros",
@@ -73,6 +73,12 @@ const ORDEN: [&str; 12] = [
     "guitarra-lead",
     "guitarra-ritmica",
     "synth",
+    "trompeta",
+    "violin",
+    "cuerdas",
+    "metales",
+    "saxofon",
+    "percusion",
     "otros",
 ];
 
@@ -83,15 +89,33 @@ pub enum Modo {
     Voces,
     Guitarras,
     Synth,
+    Trompeta,
+    Violin,
+    Cuerdas,
+    Metales,
+    Saxofon,
+    Percusion,
 }
 
 impl Modo {
+    fn extra(self) -> Option<(&'static str, Modelo)> {
+        match self {
+            Modo::Trompeta => Some(("trompeta", Modelo { sep_type: 71, opciones: &[], salidas: &["trumpet", "other"] })),
+            Modo::Violin => Some(("violin", Modelo { sep_type: 65, opciones: &[], salidas: &["violin", "other"] })),
+            Modo::Cuerdas => Some(("cuerdas", Modelo { sep_type: 52, opciones: &[], salidas: &["strings", "other"] })),
+            Modo::Metales => Some(("metales", Modelo { sep_type: 107, opciones: &[], salidas: &["brass", "other"] })),
+            Modo::Saxofon => Some(("saxofon", Modelo { sep_type: 61, opciones: &[], salidas: &["saxophone", "other"] })),
+            Modo::Percusion => Some(("percusion", Modelo { sep_type: 105, opciones: &[], salidas: &["percussion", "other"] })),
+            _ => None,
+        }
+    }
     fn grupo(self) -> Result<(&'static str, &'static [&'static str]), String> {
         match self {
             Modo::Voces => Ok(("voz", &["voz-lider", "coros"])),
             Modo::Guitarras => Ok(("guitarra", &["guitarra-acustica", "guitarra-lead", "guitarra-ritmica"])),
             Modo::Synth => Ok(("otros", &["synth", "otros"])),
             Modo::Base => Err("La separación base no se puede alternar.".into()),
+            _ => Err("Los instrumentos extra se separan de la pista Otros.".into()),
         }
     }
 
@@ -105,6 +129,7 @@ impl Modo {
                 "Preparar las pistas",
             ],
             Modo::Synth => &["Separar el synth", "Preparar las pistas"],
+            _ => &["Separar el instrumento", "Preparar las pistas"],
         }
     }
 }
@@ -175,6 +200,9 @@ pub fn crear_secuencia(
                     .into(),
             );
         }
+        if matches!(modo, Modo::Synth) {
+            comprobar_synth(lista_actual(&carpeta)?.as_deref().unwrap_or_default())?;
+        }
         *en_curso = Some(id);
     }
     separacion.cancelar.store(false, Ordering::Relaxed);
@@ -224,6 +252,7 @@ pub fn crear_secuencia(
                     ultima,
                     &mut avisar,
                 ),
+                extra => separar_extra(&cliente, &carpeta, extra, &mut avisar),
             }
         });
 
@@ -287,11 +316,16 @@ pub fn cancelar_secuencia(separacion: State<'_, Separacion>) {
 /// Borra lo intermedio de las etapas de un modo (carpetas, códigos de trabajo y
 /// descargas a medias). Las pistas que la canción ya tenía no se tocan.
 fn limpiar(carpeta: &Path, modo: Modo) {
+    let extra;
     let etapas: &[&str] = match modo {
         Modo::Base => &["1-base"],
         Modo::Voces => &["2-voces"],
         Modo::Guitarras => &["3-acustica", "4-lead"],
         Modo::Synth => &["5-synth"],
+        modo => {
+            extra = modo.extra().expect("modo de instrumento extra").0;
+            std::slice::from_ref(&extra)
+        }
     };
     let mvsep = carpeta.join("mvsep");
     for nombre in etapas {
@@ -408,6 +442,30 @@ fn guitarras(
     Ok(lista)
 }
 
+fn separar_extra(cliente: &Cliente, carpeta: &Path, modo: Modo, avisar: &mut Avisar) -> Result<Vec<PistaLista>, String> {
+    let (instrumento, modelo) = modo.extra().ok_or("Instrumento desconocido.")?;
+    let mut lista = lista_actual(carpeta)?.ok_or("Esta canción aún no tiene pistas.")?;
+    if lista.iter().any(|p| p.instrumento == instrumento) {
+        return Ok(lista);
+    }
+    let entrada = pista_para_dividir(carpeta, "otros")?;
+    let salida = etapa(cliente, 1, instrumento, &entrada, &modelo, &carpeta.join("mvsep"), avisar)?;
+    avisar(2, "Preparando las pistas".into());
+    let directorio = format!("pistas/divididas/{instrumento}");
+    let destino = carpeta.join(&directorio);
+    fs::create_dir_all(&destino).map_err(|e| format!("No se pudo guardar las pistas: {e}"))?;
+    copiar_pistas(&destino, &[(instrumento, buscar(&salida, modelo.salidas[0])?), ("otros", buscar(&salida, "other")?)])?;
+    lista.retain(|p| p.instrumento != "otros");
+    for nombre in [instrumento, "otros"] {
+        let archivo = format!("{directorio}/{nombre}.flac");
+        lista.push(PistaLista { instrumento: nombre.into(), vacia: nivel::esta_vacia(&carpeta.join(&archivo))?, archivo });
+    }
+    lista.sort_by_key(|p| ORDEN.iter().position(|&n| n == p.instrumento));
+    guardar_lista(&carpeta.join("pistas"), &lista)?;
+    limpiar_etapas(carpeta, &[instrumento]);
+    Ok(lista)
+}
+
 /// Divide una pista con UN trabajo y la reemplaza por sus partes
 /// (voz → voz líder y coros; otros → synth y otros).
 fn dividir(
@@ -466,6 +524,9 @@ fn guardar_partes(
 fn alternar_local(carpeta: &Path, modo: Modo, restaurar: bool) -> Result<Option<Vec<PistaLista>>, String> {
     let (base, partes) = modo.grupo()?;
     let mut lista = lista_actual(carpeta)?.ok_or("Esta canción aún no tiene pistas.")?;
+    if matches!(modo, Modo::Synth) {
+        comprobar_synth(&lista)?;
+    }
     let nombres = if restaurar { std::slice::from_ref(&base) } else { partes };
     let directorio = if restaurar {
         let recuperada = format!("pistas/base/{base}.flac");
@@ -500,6 +561,16 @@ fn alternar_local(carpeta: &Path, modo: Modo, restaurar: bool) -> Result<Option<
     lista.sort_by_key(|p| ORDEN.iter().position(|&n| n == p.instrumento));
     guardar_lista(&carpeta.join("pistas"), &lista)?;
     Ok(Some(lista))
+}
+
+fn comprobar_synth(lista: &[PistaLista]) -> Result<(), String> {
+    if lista.iter().any(|p| {
+        p.instrumento == "otros" && p.archivo.starts_with("pistas/divididas/")
+            && p.archivo != "pistas/divididas/otros.flac"
+    }) {
+        return Err("Otros ya se dividió para extraer instrumentos. Cambiar Synth restauraría audio que ya está separado.".into());
+    }
+    Ok(())
 }
 
 /// Las versiones antiguas borraban las pistas base. Un trabajo recupera las
@@ -565,7 +636,7 @@ fn limpiar_etapas(carpeta: &Path, etapas: &[&str]) {
 fn listar_y_guardar(carpeta: &Path) -> Result<Vec<PistaLista>, String> {
     let pistas = carpeta.join("pistas");
     let mut lista = Vec::new();
-    for instrumento in ORDEN {
+    for &instrumento in ORDEN {
         let ruta = pistas.join(format!("{instrumento}.flac"));
         if ruta.exists() {
             lista.push(PistaLista {

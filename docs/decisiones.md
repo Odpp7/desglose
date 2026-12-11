@@ -78,3 +78,5 @@ Todo lo de alcance está decidido; solo falta elegir las canciones de prueba.
 - 2026-11-09: Estudio (bucle y demás) sale de esta versión. Será una sección aparte en la barra lateral izquierda, al lado de Biblioteca, en una actualización futura. Motivo: lo importante ahora son las secuencias; se pasa directo a la entrega (paso 10).
 
 Si una decisión cambia, se agrega aquí con la fecha y el motivo.
+
+- 2026-12-11: la canción ofrece «Probar click y guía». Usa las ondas locales de las pistas para proponer un tempo fijo y un primer tiempo. El encargado escucha, puede marcar un compás posterior y decide si aplica la propuesta. Al aplicarla se activa el conteo hablado de entrada. En 4/4 dice «1, 2, 3, Intro» antes del primer tiempo musical. La guía usa la primera sección si está definida y respeta las frases personalizadas y los avisos desactivados. Las canciones existentes conservan su configuración hasta que el encargado la cambie.

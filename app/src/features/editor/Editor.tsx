@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Confirmar } from "../../components/Confirmar";
 import { IconoMas } from "../../components/icons";
@@ -13,6 +13,8 @@ import { alCompas, dividir, empezar, nombres, propuestaEnCurso, proponerConIa, u
 import { Exportar, type Paquete } from "./Exportar";
 import { alTiempo, calcularGuia, type Frases } from "../../lib/guia";
 import { CabeceraPista } from "./CabeceraPista";
+import { DatoBpm } from "./EditorClick";
+import { detectarCuadricula, inicioMusical, marcarUno, type Cuadricula } from "../../lib/cuadrarClick";
 import { FrasesGuia } from "./FrasesGuia";
 import { ALTO_FRANJA, ALTO_GUIA, ALTO_REGLA, ALTO_SECCIONES, LineaTiempo, type FilaOnda } from "./LineaTiempo";
 import { FranjaGuia } from "./Guia";
@@ -51,6 +53,7 @@ type Props = {
   alCambiarClick: (cambio: Partial<Click>) => void;
   /** Avisa si la canción tiene secciones (para marcar el paso en la fila de datos). */
   alTenerSecciones: (si: boolean) => void;
+  filaDatos: (controlBpm: ReactNode) => ReactNode;
 };
 
 /** Alto mínimo de una pista: si hay muchas, aparece la barra de desplazamiento. */
@@ -58,16 +61,62 @@ const ALTO_MINIMO = 64;
 /** Espera antes de guardar el volumen en SQLite mientras se mueve el fader. */
 const ESPERA_GUARDAR_MS = 400;
 
-export function Editor({ cancion, pistas: desdeBase, click, alCambiarClick, alTenerSecciones }: Props) {
+export function Editor({ cancion, pistas: desdeBase, click: guardado, alCambiarClick, alTenerSecciones, filaDatos }: Props) {
   const id = cancion.id;
+  const [propuesta, setPropuesta] = useState<Cuadricula | null>(null);
+  // Copia local para que el fader responda al instante; se guarda en SQLite aparte.
+  const [pistas, setPistas] = useState<Pista[]>(desdeBase);
+  const [salidas, setSalidas] = useState<Record<string, number>>(() => {
+    try { return JSON.parse(cancion.salidas) ?? {}; }
+    catch { return {}; }
+  });
+  const lados = [
+    ...desdeBase.map(p => salidas[p.id] ?? salidas.secuencia ?? 0),
+    salidas.click ?? 0,
+    salidas.guia ?? 0,
+  ];
+  const [ondas, setOndas] = useState<Map<string, Uint8Array>>(new Map());
+  const referencias = useMemo(() => {
+    const originales = desdeBase.filter(p => !p.propia && !p.vacia);
+    const orden = ["bateria", "bajo", "piano"];
+    const prioridad = (p: Pista) => orden.includes(p.instrumento) ? orden.indexOf(p.instrumento) : orden.length;
+    return originales.sort((a, b) => prioridad(a) - prioridad(b))
+      .map(p => ondas.get(p.archivo)).filter((onda): onda is Uint8Array => !!onda?.length);
+  }, [desdeBase, ondas]);
+  const referenciaPulso = useRef<Uint8Array | null>(null);
+  const inicios = useMemo(() => desdeBase.flatMap(p => {
+    const onda = ondas.get(p.archivo);
+    if (p.vacia || p.propia || !onda?.length) return [];
+    const segundo = inicioMusical([onda], Infinity);
+    return Number.isFinite(segundo) ? [{ id: p.id, nombre: datosPista(p).nombre, segundo }] : [];
+  }), [desdeBase, ondas]);
+  const inicioMusica = inicios.reduce((inicio, pista) => Math.min(inicio, pista.segundo), Infinity);
+  const click = {
+    ...guardado,
+    ...(propuesta && { ...propuesta, guiaEntrada: true, guiaActiva: true, activo: true }),
+    inicioMusica: Number.isFinite(inicioMusica) ? inicioMusica : 0,
+  };
   const entradaMs = entradaEnMs(click);
   const entrada = entradaMs / 1000;
   const duracion = cancion.duracion_ms / 1000;
   const duracionTotal = duracion + entrada;
   const clickLinea = clickEnLinea(click, entrada);
-  // Copia local para que el fader responda al instante; se guarda en SQLite aparte.
-  const [pistas, setPistas] = useState<Pista[]>(desdeBase);
-  const [ondas, setOndas] = useState<Map<string, Uint8Array>>(new Map());
+  function cuadrar() {
+    const comienzo = inicioMusical(referencias);
+    // Un BPM escrito orienta la búsqueda. Si era incorrecto, también se
+    // considera el rango completo antes de pedir que se marque a mano.
+    for (const bpm of new Set([guardado.bpm, null])) {
+      for (const onda of referencias) {
+        const resultado = detectarCuadricula(onda, click.compas, comienzo, bpm);
+        if (resultado) {
+          referenciaPulso.current = onda;
+          setPropuesta(resultado);
+          return true;
+        }
+      }
+    }
+    return false;
+  }
   const [mostrarVacias, setMostrarVacias] = useState(false);
   const [porQuitar, setPorQuitar] = useState<Pista | null>(null);
   const [exportando, setExportando] = useState(false);
@@ -116,6 +165,10 @@ export function Editor({ cancion, pistas: desdeBase, click, alCambiarClick, alTe
   const entradaCargada = useRef<number | null>(null);
   const [claveCargada, setClaveCargada] = useState<string | null>(null);
   const listaParaSonar = claveCargada === claveCarga;
+  const claveSalidas = JSON.stringify(lados);
+  useEffect(() => {
+    if (listaParaSonar) invoke("salidas", { lados: JSON.parse(claveSalidas) }).catch(e => setError(String(e)));
+  }, [listaParaSonar, claveSalidas]);
 
   useEffect(() => {
     let vigente = true;
@@ -167,7 +220,7 @@ export function Editor({ cancion, pistas: desdeBase, click, alCambiarClick, alTe
     if (!listaParaSonar) return;
     const indice = desdeBase.length;
     const fallo = (e: unknown) => setError(String(e));
-    motor.click(clickLinea.bpm ?? 120, clickLinea.compas, clickLinea.inicio, clickLinea.conteo).catch(fallo);
+    motor.click(clickLinea.bpm ?? 120, clickLinea.compas, clickLinea.inicio, clickLinea.conteo, click.sonido).catch(fallo);
     motor.volumen(indice, click.volumen).catch(fallo);
     motor.mute(indice, !(click.activo && click.bpm !== null)).catch(fallo);
   }, [click, entrada, listaParaSonar]);
@@ -437,11 +490,15 @@ export function Editor({ cancion, pistas: desdeBase, click, alCambiarClick, alTe
               tiempos: clickLinea.compas,
               inicio: clickLinea.inicio,
               conteo: clickLinea.conteo,
+              sonido: click.sonido,
               volumen: click.volumen,
             }
           : null,
       guia: conBpm && click.guiaActiva ? guia.eventos : null,
       volumenGuia: click.guiaVolumen,
+      salidas: lados.some(lado => lado !== 0)
+        ? [...pistas.filter(p => p.en_export && !p.vacia).map(p => salidas[p.id] ?? salidas.secuencia ?? 0), salidas.click ?? 0, salidas.guia ?? 0]
+        : null,
       secciones: lista.map((s, i) => ({
         nombre: etiquetas[i],
         inicio: s.inicio + entrada,
@@ -453,6 +510,37 @@ export function Editor({ cancion, pistas: desdeBase, click, alCambiarClick, alTe
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {filaDatos(<DatoBpm
+        click={click}
+        alCambiar={alCambiarClick}
+        propuesta={propuesta}
+        alProponer={setPropuesta}
+        alCuadrar={cuadrar}
+        puedeAnalizar={desdeBase.length > 0 && desdeBase.every(p => p.propia || p.vacia || ondas.has(p.archivo))}
+        listo={listaParaSonar && secciones.secciones !== undefined && frases.size > 0}
+        velocidad={estudio.velocidad}
+        inicios={inicios}
+        alMarcarUno={(bpm) => {
+          if (!listaParaSonar) return false;
+          const segundo = ultimo.current.posicion - entrada;
+          if (segundo < 0) {
+            return false;
+          }
+          const onda = referenciaPulso.current ?? referencias[0] ?? new Uint8Array();
+          setPropuesta({ bpm, inicio: marcarUno(segundo, bpm, click.compas, onda, inicioMusical(referencias)) });
+          return true;
+        }}
+        alEscuchar={async (lugar, vigente) => {
+          const coro = secciones.secciones?.find(s => s.tipo === "Coro");
+          const aviso = guia.marcas.find(m => m.clase === "seccion" && m.indice === 0);
+          const inicioAviso = aviso?.clase === "seccion" ? aviso.inicio : Math.max(0, clickLinea.inicio - segundosPorCompas(click));
+          const posicion = lugar === "entrada" ? inicioAviso
+            : entrada + (coro?.inicio ?? duracion / 2);
+          await motor.buscar(posicion);
+          if (montado.current && vigente()) await motor.play();
+        }}
+        hayCoro={!!secciones.secciones?.some(s => s.tipo === "Coro")}
+      />)}
       {error && (
         <p role="alert" className="m-0 flex border-b border-line bg-[#3a1d24] px-5 py-2 text-[#ffb3bd]">
           <span className="flex-1">{error}</span>
@@ -588,6 +676,10 @@ export function Editor({ cancion, pistas: desdeBase, click, alCambiarClick, alTe
       </div>
 
       <Transporte
+        salida={<Salida salidas={salidas} pistas={pistas.filter(p => !p.vacia)} cambiar={nuevas => {
+          setSalidas(nuevas);
+          db.guardarSalidas(id, nuevas).catch(e => setError(String(e)));
+        }} />}
         duracion={duracionTotal}
         estudio={estudio}
         tono={cancion.tono}
@@ -617,6 +709,83 @@ export function Editor({ cancion, pistas: desdeBase, click, alCambiarClick, alTe
           alCancelar={() => setPorQuitar(null)}
         />
       )}
+    </div>
+  );
+}
+
+function Salida({ salidas, pistas, cambiar }: {
+  salidas: Record<string, number>;
+  pistas: Pista[];
+  cambiar: (salidas: Record<string, number>) => void;
+}) {
+  const [abierta, setAbierta] = useState(false);
+  const caja = useRef<HTMLDivElement>(null);
+  const boton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!abierta) return;
+    const fuera = (e: PointerEvent) => {
+      if (!caja.current?.contains(e.target as Node)) setAbierta(false);
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setAbierta(false);
+      boton.current?.focus();
+    };
+    document.addEventListener("pointerdown", fuera);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", fuera);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [abierta]);
+
+  function fila(clave: string, nombre: string, defecto = 0) {
+    function asignar(lado: number) {
+      const nuevas = { ...salidas, [clave]: lado };
+      if (clave === "secuencia") {
+        for (const id of Object.keys(nuevas)) {
+          if (/^\d+$/.test(id)) delete nuevas[id];
+        }
+      }
+      cambiar(nuevas);
+    }
+    return (
+      <div key={clave} role="group" aria-label={nombre} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
+        <span title={nombre} className="truncate text-[13px] font-medium">{nombre}</span>
+        <div className="grid grid-cols-3 rounded-lg border border-line bg-ink-0 p-0.5">
+          {[[1, "Izq.", "Izquierda"], [0, "Estéreo", "Estéreo"], [2, "Der.", "Derecha"]].map(([valor, corto, largo]) => {
+            const elegido = (salidas[clave] ?? defecto) === valor;
+            return <button key={valor} type="button" aria-label={String(largo)} aria-pressed={elegido}
+              onClick={() => asignar(Number(valor))}
+              className={`rounded-md px-2 py-1.5 text-[11px] ${elegido ? "bg-accent text-accent-ink font-semibold" : "text-fg-2 hover:bg-ink-3"}`}>{corto}</button>;
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div ref={caja} className="relative">
+      <button ref={boton} type="button" aria-expanded={abierta} aria-haspopup="dialog" onClick={() => setAbierta(!abierta)}
+        className="rounded-lg border border-line-2 bg-ink-2 px-3 py-2 text-[13px] font-semibold text-fg whitespace-nowrap hover:border-accent">Salida de audio </button>
+      {abierta && <section role="dialog" aria-label="Salida de audio"
+        className="absolute right-0 bottom-full z-50 mb-3 grid w-[340px] max-h-[55vh] gap-3 overflow-auto rounded-xl border border-line-2 bg-ink-2 p-4 shadow-xl shadow-black/50">
+        <div className="flex items-center justify-between border-b border-line pb-2">
+          <h2 className="m-0 text-[15px] font-semibold">Salida de audio</h2>
+          <button aria-label="Cerrar salida de audio" onClick={() => { setAbierta(false); boton.current?.focus(); }}
+            className="rounded-md px-2 py-1 text-fg-2 hover:bg-ink-3">×</button>
+        </div>
+        {fila("secuencia", "Toda la secuencia")}
+        {fila("click", "Click")}
+        {fila("guia", "Guía")}
+        <details className="border-t border-line pt-2">
+          <summary className="cursor-pointer py-1 text-[12px] text-accent">Elegir por pista</summary>
+          <div className="grid gap-2 pt-1">
+            {pistas.map(p => fila(String(p.id), datosPista(p).nombre, salidas.secuencia))}
+          </div>
+        </details>
+        <button onClick={() => cambiar({})} className="justify-self-start text-[12px] text-fg-2 underline">Restaurar estéreo</button>
+      </section>}
     </div>
   );
 }
